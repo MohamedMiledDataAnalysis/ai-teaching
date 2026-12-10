@@ -4,8 +4,7 @@
 #  Needs R 4.0 or later, and the packages shiny (1.6 or later), ggplot2 (3.4 or later)
 #  and bslib (0.3 or later):  install.packages(c("shiny", "ggplot2", "bslib"))
 #  The formulas are drawn by MathJax, which needs an internet connection.
-#  The two code editors (Lessons 8 and 9) run any R code typed into them:
-#  use the app on your own computer, not on a public server.
+#  The code panels of Lessons 8 and 9 have two settings: see FREE_CODE_EDITORS below.
 #  All data in this app is fictional and generated inside the app.
 # =============================================================================
 
@@ -23,6 +22,23 @@ local({
 
 library(shiny)
 library(ggplot2)
+
+# ----------------------------------------------------------------------------
+# The switch for the two code panels (Lessons 8 and 9)
+#   FALSE  the safe setting, for an app published online. The reader chooses a change
+#          from a list. No text typed by a reader is ever run.
+#   TRUE   only on your own computer. The reader types any R code and the app runs it.
+#          Never publish the app with TRUE: every visitor could run code on the server.
+# ----------------------------------------------------------------------------
+FREE_CODE_EDITORS <- FALSE
+
+# Values that arrive from the browser are checked before use:
+# a number is kept inside the range of its slider, a choice inside its list.
+num_in <- function(x, lo, hi, default) {
+  x <- tryCatch(suppressWarnings(as.numeric(x)[1]), error = function(e) NA_real_)
+  if (length(x) != 1 || is.na(x)) default else min(max(x, lo), hi)
+}
+pick_in <- function(x, choices, default = choices[1]) if (is.character(x) && length(x) == 1 && x %in% choices) x else default
 
 BLUE   <- "#2a78d6"
 ORANGE <- "#e8743b"
@@ -421,6 +437,100 @@ run_code <- function(code) {
   if (nzchar(res)) res else "(The code ran without error and printed nothing.)"
 }
 
+# ----------------------------------------------------------------------------
+# The safe setting of the code panels: fixed changes to the code, chosen from a list.
+# Each change replaces one whole line of the original code (put = the new line or lines;
+# put = character(0) deletes the line). The changed code is built here, on the server,
+# from these fixed texts only.
+# ----------------------------------------------------------------------------
+AGENT_EXERCISES <- list(
+  "The original code" = list(edits = list(),
+    note = "This is the complete agent. Choose a change in the list: the changed lines are shown in colour and the result updates."),
+  "Section 1: the kettle costs 30 instead of 24.90" = list(
+    edits = list(list(find = "prices   <- c(kettle = 24.90, toaster = 39.00, lamp = 18.50)", put = "prices   <- c(kettle = 30.00, toaster = 39.00, lamp = 18.50)")),
+    note = "You changed a fact of the world, not the agent. The agent reads the new price through its tool. Step 2 shows 30, step 3 computes 3 * 30 + 4.5, and the answer becomes 94.50 euros."),
+  "Section 5: the customer wants 9 kettles instead of 3" = list(
+    edits = list(list(find = "agent(goal = list(item = \"kettle\", quantity = 3))", put = "agent(goal = list(item = \"kettle\", quantity = 9))")),
+    note = "The stock is 5. After one look at the stock the brain chooses to stop. The run has 2 steps instead of 4: the path depends on what the agent observes."),
+  "Section 5: the customer wants a toaster" = list(
+    edits = list(list(find = "agent(goal = list(item = \"kettle\", quantity = 3))", put = "agent(goal = list(item = \"toaster\", quantity = 3))")),
+    note = "The stock of toasters is 0. The agent answers that it cannot serve the order. Not one line of the agent itself has changed: only the goal."),
+  "Section 5: a limit of 2 steps" = list(
+    edits = list(list(find = "agent(goal = list(item = \"kettle\", quantity = 3))", put = "agent(goal = list(item = \"kettle\", quantity = 3), max_steps = 2)")),
+    note = "The agent is stopped before it finishes. The step limit is the safety brake of every agent: it prevents an agent from going round for ever."),
+  "Section 2: remove the get_price tool" = list(
+    edits = list(list(find = "  get_price   = function(item) prices[[item]],", put = character(0))),
+    note = "The brain still asks for get_price, and the tool no longer exists: the code stops with an error at step 2. An agent can only do what its tools allow."),
+  "Section 3: change the wording of the answer" = list(
+    edits = list(list(find = "       input = paste0(\"In stock. \", goal$quantity, \" \", goal$item, \"(s) cost \",", put = "       input = paste0(\"Good news! \", goal$quantity, \" \", goal$item, \"(s) cost \",")),
+    note = "Only the text of the answer changes. In this app the brain is a set of hand-written rules, so its sentences are written in the code. In a real agent a language model writes them."))
+
+RAG_EXERCISES <- list(
+  "The original code" = list(edits = list(),
+    note = "This is the complete RAG system. Choose a change in the list: the changed lines are shown in colour and the result updates."),
+  "Section 7: ask about the training budget" = list(
+    edits = list(list(find = "question <- \"How many days of holiday do I get?\"", put = "question <- \"What is the training budget?\"")),
+    note = "A different question retrieves a different passage. Passage 7 wins, and the answer is copied from it."),
+  "Sections 1 and 7: add a passage about the canteen, then ask about lunch" = list(
+    edits = list(list(find = "  \"Parking: the car park has 40 spaces and 6 charging points for electric cars.\"",
+                      put = c("  \"Parking: the car park has 40 spaces and 6 charging points for electric cars.\",", "  \"Canteen: lunch is served from 12:00 to 14:00.\"")),
+                 list(find = "question <- \"How many days of holiday do I get?\"", put = "question <- \"When is lunch served?\"")),
+    note = "The system answers from a passage added a moment ago, with no training. This is the main advantage of RAG: to update the answers, you update the documents."),
+  "Section 7: keep 1 passage instead of 2" = list(
+    edits = list(list(find = "found    <- retrieve(question, k = 2)", put = "found    <- retrieve(question, k = 1)")),
+    note = "Read the prompt: it now contains one passage. A small k gives the model less to read. A large k adds passages that are less relevant."),
+  "Section 1: 30 days of holiday instead of 25" = list(
+    edits = list(list(find = "  \"Annual leave: every employee receives 25 days of paid holiday per year. Up to 5 unused days carry over to the next year.\",",
+                      put = "  \"Annual leave: every employee receives 30 days of paid holiday per year. Up to 5 unused days carry over to the next year.\",")),
+    note = "The answer follows the document. Nothing about the model has changed: only the text it is given to read."),
+  "Section 7: ask with the word vacation" = list(
+    edits = list(list(find = "question <- \"How many days of holiday do I get?\"", put = "question <- \"How much vacation do I have?\"")),
+    note = "The search fails: this retriever compares words, and the word vacation is not the word holiday. Real systems use vectors that encode meaning, which solves this case."))
+
+# Applies the edits of one exercise. Returns every line to show (kind: same, old, new) and the code to run.
+apply_edits <- function(code, edits) {
+  lines <- character(0); kind <- character(0)
+  for (l in strsplit(code, "\n")[[1]]) {
+    e <- Filter(function(e) identical(e$find, l), edits)
+    if (length(e)) { lines <- c(lines, l, e[[1]]$put); kind <- c(kind, "old", rep("new", length(e[[1]]$put))) }
+    else { lines <- c(lines, l); kind <- c(kind, "same") }
+  }
+  list(lines = lines, kind = kind, code = paste(lines[kind != "old"], collapse = "\n"))
+}
+# Every line to replace must exist exactly once in the original code: checked when the app starts.
+local(for (set in list(list(AGENT_CODE, AGENT_EXERCISES), list(RAG_CODE, RAG_EXERCISES))) {
+  ln <- strsplit(set[[1]], "\n")[[1]]
+  for (ex in set[[2]]) for (e in ex$edits) stopifnot(sum(ln == e$find) == 1)
+})
+# The code with its changed lines in colour: a removed line in red and struck through, a new line in green.
+code_view <- function(res, id) {
+  mark <- c(same = "  ", old = "- ", new = "+ ")
+  css <- c(same = "", old = "background:#fde3e3;color:#8a1f1f;text-decoration:line-through;", new = "background:#dff5e4;color:#14532d;font-weight:700;")
+  first <- which(res$kind != "same")[1]
+  # one string with no line break between the lines: inside <pre> a line break would show as an empty line
+  rows <- paste0(vapply(seq_along(res$lines), function(i) sprintf("<span%s style=\"display:block;white-space:pre;padding:0 6px;%s\">%s</span>",
+    if (!is.na(first) && i == first) " class=\"first-change\"" else "", css[[res$kind[i]]],
+    htmltools::htmlEscape(paste0(mark[[res$kind[i]]], res$lines[i]))), ""), collapse = "")
+  tagList(
+    tags$pre(id = id, class = "code-view", HTML(rows)),
+    tags$script(HTML(sprintf("(function(){var p=document.getElementById('%s');if(!p)return;var f=p.querySelector('.first-change');p.scrollTop=f?Math.max(f.offsetTop-p.offsetTop-90,0):0;})();", id))))
+}
+# The two columns of a code panel, in either setting.
+code_panel <- function(prefix, title_free, title_fixed, intro_free, intro_fixed, code, exercises, try_free) {
+  n <- length(strsplit(code, "\n")[[1]])
+  if (FREE_CODE_EDITORS) fluidRow(
+    column(7, h4(title_free), p(sprintf(intro_free, n)),
+           tags$textarea(id = paste0(prefix, "_code"), class = "form-control code", rows = 34, spellcheck = "false", code),
+           actionButton(paste0(prefix, "_reset"), "Restore the original code", class = "btn-secondary btn-sm")),
+    column(5, h4("Result"), verbatimTextOutput(paste0(prefix, "_out")), try_free))
+  else fluidRow(
+    column(7, h4(title_fixed), p(sprintf(intro_fixed, n)),
+           selectInput(paste0(prefix, "_ex"), "Choose a change to make to the code", names(exercises), width = "100%"),
+           uiOutput(paste0(prefix, "_view"))),
+    column(5, h4("Result"), verbatimTextOutput(paste0(prefix, "_out")), uiOutput(paste0(prefix, "_note")),
+           p(style = "font-size:.9em;color:#5b6573", "In this online version the changes come from a list. The same app, run on your own computer, lets you type any code.")))
+}
+
 # The agent's run, recorded event by event for the animated diagram.
 agent_trace <- function(item, quantity, max_steps = 6) {
   e <- agent_env; goal <- list(item = item, quantity = quantity); memory <- list()
@@ -703,7 +813,7 @@ ui <- navbarPage(
                    div(id = "busy_wrap", class = "on", div(id = "busy_bar"), div(id = "busy_msg", "Loading the app… please wait")),
                    # on a phone, close the menu once a lesson has been chosen
                    tags$script(HTML("$(document).on('click', '.navbar-collapse .nav-link', function() { var m = document.querySelector('.navbar-collapse.show'); if (m && window.bootstrap) bootstrap.Collapse.getOrCreateInstance(m).hide(); });")),
-                   tags$style(HTML(".btn > *{pointer-events:none} .MathJax_Display{overflow-x:auto;overflow-y:hidden;max-width:100%} .irs-grid-text{font-size:10px} h4{margin-top:6px} .shiny-plot-output{margin-bottom:10px} textarea.code{font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.35;white-space:pre;overflow-x:auto;background:#fbfcfe} pre.shiny-text-output{font-size:12.5px;white-space:pre-wrap;background:#1f2a3a;color:#e8eef7;border-radius:8px;padding:12px}"))),
+                   tags$style(HTML(".btn > *{pointer-events:none} .MathJax_Display{overflow-x:auto;overflow-y:hidden;max-width:100%} .irs-grid-text{font-size:10px} h4{margin-top:6px} .shiny-plot-output{margin-bottom:10px} pre.code-view{font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.45;max-height:640px;overflow:auto;background:#fbfcfe;border:1px solid #d5dbe1;border-radius:8px;padding:8px 0;margin-bottom:10px} textarea.code{font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.35;white-space:pre;overflow-x:auto;background:#fbfcfe} pre.shiny-text-output{font-size:12.5px;white-space:pre-wrap;background:#1f2a3a;color:#e8eef7;border-radius:8px;padding:12px}"))),
 
   # ------------------------------------------------------------ Map of AI
   tabPanel("Start · Map of AI",
@@ -1062,21 +1172,15 @@ ui <- navbarPage(
              p("This app runs offline, without a language model. The loop, the tools and the memory are real code. The ", tags$b("brain"), " is a stand-in: five hand-written rules. In a real agent, the brain is one call to a language model, which receives the goal and the memory as text and writes the name of the next tool. That flexibility is the reason agents exist, and also the reason they make mistakes that rules do not.")))
     ),
     hr(),
-    fluidRow(
-      column(7,
-        h4("Live code: build the agent yourself"),
-        p(sprintf("This is the complete agent: %d lines of R. Edit it: the result on the right updates one second after you stop typing.", length(strsplit(AGENT_CODE, "\n")[[1]]))),
-        tags$textarea(id = "ag_code", class = "form-control code", rows = 34, spellcheck = "false", AGENT_CODE),
-        actionButton("ag_reset", "Restore the original code", class = "btn-secondary btn-sm")),
-      column(5,
-        h4("Result"),
-        verbatimTextOutput("ag_out"),
-        try_this(tags$li("Last line: change ", tags$code("quantity = 3"), " to ", tags$code("quantity = 9"), "."),
+    code_panel("ag", "Live code: build the agent yourself", "Live code: change the agent and see the result",
+               "This is the complete agent: %d lines of R. Edit it: the result on the right updates one second after you stop typing.",
+               "This is the complete agent: %d lines of R. Choose a change: the changed lines appear in colour and the result on the right updates.",
+               AGENT_CODE, AGENT_EXERCISES,
+               try_this(tags$li("Last line: change ", tags$code("quantity = 3"), " to ", tags$code("quantity = 9"), "."),
                  tags$li("Section 1: change the price of the kettle and watch the total."),
                  tags$li("Replace the last line by ", tags$code("agent(goal = list(item = \"kettle\", quantity = 3), max_steps = 2)"), ". The agent is stopped before it finishes: the step limit is the safety brake of every agent."),
                  tags$li("Section 2: delete the ", tags$code("get_price"), " line. The agent fails when it calls a tool it does not have."),
-                 tags$li("Section 3: change a thought or an answer text.")))
-    ),
+                 tags$li("Section 3: change a thought or an answer text."))),
     lesson_summary(
       p(style = "margin:4px 0 6px 0", tags$b("A model in a loop, with tools."), " An agent is a language model plus three things: tools, memory and a loop."),
       tags$ul(style = "margin-bottom:6px",
@@ -1124,20 +1228,14 @@ ui <- navbarPage(
                      tags$li(tags$b("Unchanged in every RAG system:"), " the model's parameters. Adding a document changes the answers at once, with no training."))))
     ),
     hr(),
-    fluidRow(
-      column(7,
-        h4("Live code: build the RAG system yourself"),
-        p(sprintf("The complete system: %d lines of R. Edit it: the result updates one second after you stop typing.", length(strsplit(RAG_CODE, "\n")[[1]]))),
-        tags$textarea(id = "rag_code", class = "form-control code", rows = 34, spellcheck = "false", RAG_CODE),
-        actionButton("rag_reset", "Restore the original code", class = "btn-secondary btn-sm")),
-      column(5,
-        h4("Result"),
-        verbatimTextOutput("rag_out"),
-        try_this(tags$li("Section 7: change the question to ", tags$code("\"What is the training budget?\""), "."),
+    code_panel("rag", "Live code: build the RAG system yourself", "Live code: change the RAG system and see the result",
+               "The complete system: %d lines of R. Edit it: the result updates one second after you stop typing.",
+               "The complete system: %d lines of R. Choose a change: the changed lines appear in colour and the result on the right updates.",
+               RAG_CODE, RAG_EXERCISES,
+               try_this(tags$li("Section 7: change the question to ", tags$code("\"What is the training budget?\""), "."),
                  tags$li("Section 1: add a passage, for example ", tags$code("\"Canteen: lunch is served from 12:00 to 14:00.\""), " (put a comma after the passage before it). Then, in section 7, change the question to ", tags$code("\"When is lunch served?\""), ". The Result panel answers from a document added seconds ago. The question box and the diagram at the top of the page keep the original 8 passages."),
                  tags$li("Section 7: change ", tags$code("k = 2"), " to ", tags$code("k = 1"), " and read the prompt."),
-                 tags$li("Section 1: change 25 days to 30 days. The answer follows the document.")))
-    ),
+                 tags$li("Section 1: change 25 days to 30 days. The answer follows the document."))),
     lesson_summary(
       p(style = "margin:4px 0 6px 0", tags$b("Look it up first, then answer."), " A language model knows only what was in its training text. RAG gives it documents to read."),
       tags$ul(style = "margin-bottom:6px",
@@ -1367,7 +1465,7 @@ server <- function(input, output, session) {
   nn_seed <- reactiveVal(1)
   nn <- eventReactive(list(input$nn_train, input$nn_data, input$nn_h), {
     nn_seed(nn_seed() + 1)
-    train_nn(make_nn_data(input$nn_data), input$nn_h, seed = isolate(nn_seed()))
+    train_nn(make_nn_data(pick_in(input$nn_data, c("ring", "xor", "moons"))), as.integer(round(num_in(input$nn_h, 1, 8, 4))), seed = isolate(nn_seed()))
   }, ignoreNULL = FALSE)
   nnp <- player("nn_frame", "nn_play", 60, 150)
   observeEvent(nn(), nnp$reset())
@@ -1589,7 +1687,7 @@ server <- function(input, output, session) {
   })
 
   # ---------------------------------------------------------------- Lesson 8
-  ag_trace <- reactive(agent_trace(input$ag_item, input$ag_qty))
+  ag_trace <- reactive(agent_trace(pick_in(input$ag_item, c("kettle", "toaster", "lamp")), as.integer(round(num_in(input$ag_qty, 1, 10, 3)))))
   ag <- player("ag_step", "ag_play", function() length(ag_trace()) - 1, 1300)
   observeEvent(ag_trace(), { ag$reset(); updateSliderInput(session, "ag_step", max = length(ag_trace()) - 1) })
   output$ag_diagram <- renderPlot({
@@ -1646,18 +1744,30 @@ server <- function(input, output, session) {
     }
     card(tags$b("What happens, event by event"), br(), lapply(seq_len(k), function(i) line(tr[[i]], i == k)))
   })
-  ag_code <- debounce(reactive(input$ag_code), 1000)
+  # The code panel. With FREE_CODE_EDITORS the text typed by the reader is run. Otherwise the reader's choice
+  # only selects one of the fixed exercises: the code that runs is built on the server from fixed texts.
   editor_result <- function(code) if (is.null(code) || !nzchar(trimws(code))) "(The editor is empty. Press \"Restore the original code\" to start again.)" else run_code(code)
-  output$ag_out <- renderText(editor_result(ag_code()))
-  observeEvent(input$ag_reset, updateTextAreaInput(session, "ag_code", value = AGENT_CODE))
+  fixed_panel <- function(prefix, code, exercises) {
+    chosen <- reactive(exercises[[pick_in(input[[paste0(prefix, "_ex")]], names(exercises))]])
+    result <- reactive(apply_edits(code, chosen()$edits))
+    output[[paste0(prefix, "_view")]] <- renderUI(code_view(result(), paste0(prefix, "_pre")))
+    output[[paste0(prefix, "_out")]]  <- renderText(run_code(result()$code))
+    output[[paste0(prefix, "_note")]] <- renderUI(div(style = "background:#fff8e6;border-left:4px solid #f0b429;border-radius:6px;padding:10px 14px;margin-bottom:14px;",
+                                                      tags$b("What changed, and what to look for"), p(style = "margin:6px 0 0 0", chosen()$note)))
+  }
+  if (FREE_CODE_EDITORS) {
+    ag_code <- debounce(reactive(input$ag_code), 1000)
+    output$ag_out <- renderText(editor_result(ag_code()))
+    observeEvent(input$ag_reset, updateTextAreaInput(session, "ag_code", value = AGENT_CODE))
+  } else fixed_panel("ag", AGENT_CODE, AGENT_EXERCISES)
 
   # ---------------------------------------------------------------- Lesson 9
   rg <- player("rag_stage", "rag_play", 6, 1800, min = 1, start = 6)
   observeEvent(input$rag_example, updateTextInput(session, "rag_q", value = input$rag_example), ignoreInit = TRUE)
   rag_q <- debounce(reactive(input$rag_q), 600)
   rag <- reactive({
-    q <- rag_q(); validate(need(is.character(q) && nzchar(trimws(q)), "Type a question on the left.")); e <- rag_env; w <- e$words_of(q)
-    scores <- sapply(e$doc_vectors, e$cosine, b = e$to_vector(w)); found <- e$retrieve(q, k = input$rag_k)
+    q <- rag_q(); validate(need(is.character(q) && length(q) == 1 && nzchar(trimws(q)), "Type a question on the left.")); q <- substr(q, 1, 300); e <- rag_env; w <- e$words_of(q)
+    scores <- sapply(e$doc_vectors, e$cosine, b = e$to_vector(w)); found <- e$retrieve(q, k = as.integer(round(num_in(input$rag_k, 1, 3, 2))))
     list(q = q, words = w, known = w[w %in% e$vocabulary], scores = as.numeric(scores), found = found,
          prompt = if (length(found)) e$build_prompt(q, found), answer = e$generate(q, found))
   })
@@ -1727,9 +1837,11 @@ server <- function(input, output, session) {
       if (s >= 6) div(style = "background:#e8f5ec;border-left:5px solid #1a9850;border-radius:8px;padding:12px 16px;margin-bottom:14px;",
                       tags$b("Answer: "), r$answer))
   })
-  rag_code <- debounce(reactive(input$rag_code), 1000)
-  output$rag_out <- renderText(editor_result(rag_code()))
-  observeEvent(input$rag_reset, updateTextAreaInput(session, "rag_code", value = RAG_CODE))
+  if (FREE_CODE_EDITORS) {
+    rag_code <- debounce(reactive(input$rag_code), 1000)
+    output$rag_out <- renderText(editor_result(rag_code()))
+    observeEvent(input$rag_reset, updateTextAreaInput(session, "rag_code", value = RAG_CODE))
+  } else fixed_panel("rag", RAG_CODE, RAG_EXERCISES)
 
   # --------------------------------------------------------------- Lesson 10
   lapply(seq_along(myths), function(i) {

@@ -109,10 +109,26 @@ async def main():
         await tab(TABS[8]); check(await play("#ag_play", 60), "lesson 8: Play runs to the end"); check("79.20 euros" in await text("#ag_log"), "lesson 8: 3 kettles cost 79.20")
         for ev in range(0, 12): await slide("ag_step", ev)
         await state("lesson 8 every event"); await slide("ag_qty", 8); await slide("ag_step", 5); check("Sorry, only 5" in await text("#ag_log"), "lesson 8: 8 kettles are refused"); await state("lesson 8 short run")
-        code = await pg.input_value("#ag_code"); await pg.fill("#ag_code", code.replace("kettle = 24.90", "kettle = 30")); await pg.wait_for_timeout(2600); await idle()
-        check("94.50 euros" in await text("#ag_out"), "lesson 8: the editor follows a change of price", (await text("#ag_out"))[-80:])
-        await pg.fill("#ag_code", "while (TRUE) {}"); await pg.wait_for_timeout(8000); await idle(); check("more than 5 seconds" in await text("#ag_out"), "lesson 8: an endless loop is stopped")
-        await pg.click("#ag_reset"); await pg.wait_for_timeout(2600); await idle(); check("79.20 euros" in await text("#ag_out"), "lesson 8: Restore brings the original back")
+        free = await pg.evaluate("!!document.getElementById('ag_code')")       # which setting of the code panels is this app using?
+        print("code panels:", "free editors" if free else "fixed exercises (the safe setting)", flush=True)
+        if free:
+            code = await pg.input_value("#ag_code"); await pg.fill("#ag_code", code.replace("kettle = 24.90", "kettle = 30")); await pg.wait_for_timeout(2600); await idle()
+            check("94.50 euros" in await text("#ag_out"), "lesson 8: the editor follows a change of price", (await text("#ag_out"))[-80:])
+            await pg.fill("#ag_code", "while (TRUE) {}"); await pg.wait_for_timeout(8000); await idle(); check("more than 5 seconds" in await text("#ag_out"), "lesson 8: an endless loop is stopped")
+            await pg.click("#ag_reset"); await pg.wait_for_timeout(2600); await idle(); check("79.20 euros" in await text("#ag_out"), "lesson 8: Restore brings the original back")
+        else:
+            check("79.20 euros" in await text("#ag_out"), "lesson 8: the original code gives 79.20")
+            expect = {"Section 1: the kettle costs 30 instead of 24.90": "94.50 euros", "Section 5: the customer wants 9 kettles instead of 3": "Sorry, only 5 kettle",
+                      "Section 5: the customer wants a toaster": "Sorry, only 0 toaster", "Section 5: a limit of 2 steps": "step limit was reached",
+                      "Section 2: remove the get_price tool": "The code stopped", "Section 3: change the wording of the answer": "Good news! 3 kettle"}
+            for ex, want in expect.items():
+                await choose("ag_ex", ex); check(want in await text("#ag_out"), f"lesson 8 exercise: {ex}", (await text("#ag_out"))[-90:])
+                check(await pg.evaluate("document.querySelectorAll('#ag_pre .first-change').length") == 1 and len(await text("#ag_note")) > 60, f"lesson 8 exercise shows its change and its note: {ex}")
+            # nothing typed or sent by a visitor is run
+            await pg.evaluate("Shiny.setInputValue('ag_code', \"cat('INJECTED-1')\"); Shiny.setInputValue('ag_ex', \"cat('INJECTED-2')\"); Shiny.setInputValue('ag_qty', \"1; cat('INJECTED-3'); 1\"); Shiny.setInputValue('ag_item', \"kettle'); cat('INJECTED-4\")")
+            await pg.wait_for_timeout(2500); await idle(); page_text = await pg.evaluate("document.body.innerText")
+            check("INJECTED" not in page_text, "lesson 8: text sent by a visitor is never run"); check("79.20 euros" in await text("#ag_out"), "lesson 8: an unknown choice falls back to the original code")
+            await state("lesson 8 after hostile input"); await choose("ag_ex", "The original code"); await slide("ag_qty", 3); await choose("ag_item", "kettle")
         # ---- Lesson 9
         await tab(TABS[9])
         for st in range(1, 7):       # the scores chart appears at stage 3, by design
@@ -121,7 +137,15 @@ async def main():
         await choose("rag_example", "Who won the football match yesterday?"); await pg.wait_for_timeout(1500); await idle()
         check("cannot answer" in await text("#rag_prompt") and "is not asked" in await text("#rag_msg"), "lesson 9: a question outside the documents is refused"); await state("lesson 9 nothing found")
         await choose("rag_example", "What is the training budget?"); await pg.wait_for_timeout(1500); await idle(); check(await play("#rag_play", 40), "lesson 9: Play runs to the end"); check("1000 euros" in await text("#rag_prompt"), "lesson 9: the training budget is answered")
-        check("ANSWER:  Annual leave" in await text("#rag_out"), "lesson 9: the editor shows its result")
+        check("ANSWER:  Annual leave" in await text("#rag_out"), "lesson 9: the code panel shows its result")
+        if not free:
+            expect = {"Section 7: ask about the training budget": "1000 euros", "Sections 1 and 7: add a passage about the canteen, then ask about lunch": "Canteen: lunch is served",
+                      "Section 7: keep 1 passage instead of 2": "Annual leave", "Section 1: 30 days of holiday instead of 25": "30 days of paid holiday", "Section 7: ask with the word vacation": "cannot answer"}
+            for ex, want in expect.items():
+                await choose("rag_ex", ex); check(want in await text("#rag_out"), f"lesson 9 exercise: {ex}", (await text("#rag_out"))[-90:])
+            await pg.evaluate("Shiny.setInputValue('rag_code', \"cat('INJECTED-5')\"); Shiny.setInputValue('rag_k', \"2; cat('INJECTED-6')\"); Shiny.setInputValue('nn_h', 100000000); Shiny.setInputValue('nn_data', \"x'); cat('INJECTED-7\")")
+            await pg.wait_for_timeout(2500); await idle(); check("INJECTED" not in await pg.evaluate("document.body.innerText"), "lesson 9: text sent by a visitor is never run"); await state("lesson 9 after hostile input")
+            await choose("rag_ex", "The original code"); await slide("rag_k", 2); await slide("nn_h", 4); await choose("nn_data", "ring")
         # ---- Lesson 10
         await tab(TABS[10])
         for i in range(1, 10): await pg.click(f"#q{i} input[value=Myth]")
