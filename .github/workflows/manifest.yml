@@ -1,0 +1,50 @@
+# Creates manifest.json, the list of R packages the app uses.
+# It runs when app.R changes, and can be started by hand from the Actions tab.
+name: Write manifest.json
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - app.R
+      - .github/workflows/manifest.yml
+
+permissions:
+  contents: write
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install the packages
+        run: Rscript -e 'install.packages(c("shiny", "ggplot2", "bslib", "rsconnect"))'
+
+      - name: Show the versions
+        run: Rscript -e 'cat("R", as.character(getRversion()), "\n"); for (p in c("shiny", "ggplot2", "bslib", "rsconnect")) cat(p, as.character(packageVersion(p)), "\n")'
+
+      - name: Check that the app starts
+        run: |
+          Rscript -e 'shiny::runApp("app.R", port = 8100, launch.browser = FALSE)' > app.log 2>&1 &
+          sleep 25
+          cat app.log
+          curl --fail --silent --show-error --output page.html http://127.0.0.1:8100/
+          grep -q "How AI Really Works" page.html
+          rm -f app.log page.html
+
+      - name: Write manifest.json
+        run: Rscript -e 'rsconnect::writeManifest(appFiles = "app.R")'
+
+      - name: Commit manifest.json
+        run: |
+          git config user.name "Mohamed Miled"
+          git config user.email "71168697+MohamedMiledDataAnalysis@users.noreply.github.com"
+          git add manifest.json
+          git diff --cached --quiet || git commit -m "Add manifest.json"
+          git push
