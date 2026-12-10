@@ -1,0 +1,65 @@
+# Opens every section of the app in a real browser, with the current versions of R and of the packages,
+# and fails if a chart, a control or a formula does not work. Screenshots are kept with the run.
+# It runs when app.R or the test changes, and can be started by hand from the Actions tab.
+name: Test the app in a browser
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - app.R
+      - tests/**
+      - .github/workflows/test-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Install the R packages
+        run: Rscript -e 'install.packages(c("shiny", "ggplot2", "bslib"))'
+
+      - name: Show the versions
+        run: Rscript -e 'cat("R", as.character(getRversion()), "\n"); for (p in c("shiny", "ggplot2", "bslib")) cat(p, as.character(packageVersion(p)), "\n")'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the browser
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Start the app
+        run: |
+          Rscript -e 'shiny::runApp("app.R", port = 8100, launch.browser = FALSE)' > app.log 2>&1 &
+          sleep 25
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8100/
+
+      - name: Test every section
+        env:
+          CHECK_FORMULAS: "1"
+        run: python tests/browser_test.py http://127.0.0.1:8100/
+
+      - name: Show what R printed
+        if: always()
+        run: cat app.log
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+          retention-days: 14
